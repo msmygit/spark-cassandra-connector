@@ -30,8 +30,8 @@ import com.datastax.spark.connector.util.{Logging, ReflectionUtil}
 import com.datastax.spark.connector.{ColumnRef, RowCountRef, TTL, WriteTime}
 import org.apache.spark.SparkConf
 import org.apache.spark.sql.cassandra.CassandraSourceRelation.{AdditionalCassandraPushDownRulesParam, InClauseToJoinWithTableConversionThreshold}
-import org.apache.spark.sql.cassandra.{AnalyzedPredicates, Auto, BasicCassandraPredicatePushDown, CassandraPredicateRules, CassandraSourceRelation, DsePredicateRules, DseSearchOptimizationSetting, InClausePredicateRules, Off, On, SolrConstants, SolrPredicateRules, TimeUUIDPredicateRules}
-import org.apache.spark.sql.connector.expressions.{Expression, Expressions}
+import org.apache.spark.sql.cassandra.{AnalyzedPredicates, ColumnReferences, Auto, BasicCassandraPredicatePushDown, CassandraPredicateRules, CassandraSourceRelation, DsePredicateRules, DseSearchOptimizationSetting, InClausePredicateRules, Off, On, SolrConstants, SolrPredicateRules, TimeUUIDPredicateRules}
+import org.apache.spark.sql.connector.expressions.Expression
 import org.apache.spark.sql.connector.read._
 import org.apache.spark.sql.connector.read.partitioning.{KeyGroupedPartitioning, Partitioning}
 import org.apache.spark.sql.sources.{EqualTo, Filter, In}
@@ -92,7 +92,7 @@ case class CassandraScanBuilder(
       DsePredicateRules,
       InClausePredicateRules) ++
       solrPredicateRules ++
-      additionalRules  :+
+      additionalRules()  :+
       TimeUUIDPredicateRules
 
     /** Apply non-basic rules **/
@@ -119,14 +119,15 @@ case class CassandraScanBuilder(
           .trim
           .split("""\s*,\s*""")
           .map(ReflectionUtil.findGlobalObject[CassandraPredicateRules])
+          .toIndexedSeq
       case None => AdditionalCassandraPushDownRulesParam.default
     }
   }
 
   private def solrPredicateRules: Option[CassandraPredicateRules] = {
-    if (searchOptimization.enabled) {
-      logDebug(s"Search Optimization Enabled - $searchOptimization")
-      Some(new SolrPredicateRules(searchOptimization))
+    if (searchOptimization().enabled) {
+      logDebug(s"Search Optimization Enabled - ${searchOptimization()}")
+      Some(new SolrPredicateRules(searchOptimization()))
     } else {
       None
     }
@@ -158,7 +159,7 @@ case class CassandraScanBuilder(
       case name@TTLCapture(column) => TTL(column, Some(name))
       case name@WriteTimeCapture(column) => WriteTime(column, Some(name))
       case column => tableDef.columnByName(column).ref
-    }
+    }.toIndexedSeq
     readSchema = requiredSchema
   }
 
@@ -326,7 +327,7 @@ case class CassandraScan(
   }
 
   override def outputPartitioning(): Partitioning = {
-   new CassandraPartitioning(tableDef.partitionKey.map(_.columnName).map(Expressions.identity).toArray, inputPartitions.length)
+   new CassandraPartitioning(tableDef.partitionKey.map(_.columnName).map(ColumnReferences.identity).toArray, inputPartitions.length)
   }
 
   override def description(): String = {
@@ -368,7 +369,7 @@ case class CassandraInJoin(
   }
 
   override def outputPartitioning(): Partitioning = {
-    new CassandraPartitioning(tableDef.partitionKey.map(_.columnName).map(Expressions.identity).toArray, numPartitions)
+    new CassandraPartitioning(tableDef.partitionKey.map(_.columnName).map(ColumnReferences.identity).toArray, numPartitions)
   }
 }
 

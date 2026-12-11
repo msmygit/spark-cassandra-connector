@@ -23,8 +23,9 @@ import com.datastax.oss.driver.api.core.metadata.schema.{RelationMetadata, Table
 import com.datastax.spark.connector.cql.{CassandraConnector, TableDef}
 import com.datastax.spark.connector.util._
 import org.apache.spark.sql.SparkSession
+import org.apache.spark.sql.cassandra.ColumnReferences
 import org.apache.spark.sql.connector.catalog.{SupportsRead, SupportsWrite, Table, TableCapability}
-import org.apache.spark.sql.connector.expressions.{Expressions, Transform}
+import org.apache.spark.sql.connector.expressions.Transform
 import org.apache.spark.sql.connector.read.ScanBuilder
 import org.apache.spark.sql.connector.write.{LogicalWriteInfo, WriteBuilder}
 import org.apache.spark.sql.types.StructType
@@ -47,7 +48,7 @@ case class CassandraTable(session: SparkSession, catalogConf: CaseInsensitiveStr
   override def partitioning(): Array[Transform] = {
     metadata.getPartitionKey.asScala
       .map(_.getName.asInternal())
-      .map(Expressions.identity)
+      .map(ColumnReferences.identity)
       .toArray
   }
 
