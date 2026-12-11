@@ -22,9 +22,10 @@ import com.datastax.spark.connector._
 import com.datastax.spark.connector.cluster.DefaultCluster
 import com.datastax.spark.connector.cql.CassandraConnector
 import org.apache.spark.sql.DataFrame
-import org.apache.spark.sql.cassandra.CassandraSourceRelation.DirectJoinSettingParam
+import org.apache.spark.sql.cassandra.CassandraSourceRelation.{DirectJoinSettingParam, RuntimeFilteringEnabledParam}
 import org.apache.spark.sql.cassandra._
 import org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanHelper
+import org.apache.spark.sql.functions.broadcast
 
 /** Column names that must be quoted (spaces, dots, upper case): joins bind the key columns by name, so their bind
   * markers must be quoted too, and Spark must not parse the names of the partition key columns of a scan. */
@@ -83,6 +84,14 @@ class JoinOnQuotedColumnsSpec extends SparkCassandraITFlatSpecBase with DefaultC
         val t = table(tableName)
         val joined = keys.join(t, keys("joined") === t(s"`$key`"))
         directJoins(joined) should have size 1
+        joined.count() shouldBe 2 * ClusteringRows
+      }
+
+    s"Runtime filtering on a partition key named '$key'" should "read the joined keys" in
+      withConfig(DirectJoinSettingParam.name -> "off", RuntimeFilteringEnabledParam.name -> true) {
+        val keys = Seq("k6", "k7", "nope").toDF("joined")
+        val t = table(tableName)
+        val joined = t.join(broadcast(keys), t(s"`$key`") === keys("joined"), "left_semi")
         joined.count() shouldBe 2 * ClusteringRows
       }
   }
