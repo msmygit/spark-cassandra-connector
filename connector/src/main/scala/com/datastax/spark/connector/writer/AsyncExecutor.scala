@@ -18,7 +18,8 @@
 
 package com.datastax.spark.connector.writer
 
-import java.util.concurrent.{CompletableFuture, CompletionStage, ScheduledThreadPoolExecutor, Semaphore, ThreadFactory}
+import java.util.concurrent.{CompletableFuture, CompletionStage, ScheduledThreadPoolExecutor, Semaphore, ThreadFactory,
+  ThreadLocalRandom}
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 import java.util.function.BiConsumer
 import com.datastax.spark.connector.util.Logging
@@ -77,22 +78,18 @@ class AsyncExecutor[T, R](asyncAction: T => CompletionStage[R], maxConcurrentTas
       }
 
       value.get.whenComplete(new BiConsumer[R, Throwable] {
-        private def release(): Unit = {
-          semaphore.release()
-          pendingFutures.remove(promise.future)
-        }
-
         // The handler runs before the future completes and leaves pendingFutures, so whoever waits for the future
         // (e.g. TableWriter via waitForCurrentlyExecutingTasks) also sees the handler's effects, such as the
-        // output metrics of the batch. Otherwise a task could end before its last batch was counted.
+        // output metrics of the batch. Otherwise a task could end before its last batch was counted. The future
+        // leaves pendingFutures only once it is completed, so waitForCurrentlyExecutingTasks cannot miss it.
         private def runHandlerThenComplete(handler: Option[Handler[T]])(complete: => Unit): Unit = {
           try {
             handler.foreach(_ (task, submissionTimestamp, executionTimestamp))
           } catch {
             case NonFatal(e) => logError("Handler failed for: " + task, e)
           } finally {
-            release()
-            complete
+            semaphore.release()
+            try complete finally pendingFutures.remove(promise.future)
           }
         }
 
@@ -106,25 +103,36 @@ class AsyncExecutor[T, R](asyncAction: T => CompletionStage[R], maxConcurrentTas
           runHandlerThenComplete(failureHandler)(promise.failure(throwable))
         }
 
+        private def waitedNanos(): Long = System.nanoTime() - firstRetryableFailureNanos.get()
+
+        private def retriesExhausted(throwable: Throwable): Unit =
+          fail(new AsyncExecutor.RetriesExhaustedException(
+            s"Gave up after ${retries.get()} retries over ${waitedNanos() / 1000000} ms (limit $maxRetryWait) " +
+              s"because no Cassandra node could take the request: ${throwable.getMessage}", throwable))
+
         private def onFailure(throwable: Throwable): Unit = {
-          if (AsyncExecutor.isRetryable(throwable)) {
-            val now = System.nanoTime()
-            firstRetryableFailureNanos.compareAndSet(0L, now)
-            val waitedNanos = now - firstRetryableFailureNanos.get()
-            if (waitedNanos < maxRetryWait.toNanos) {
-              val attempt = retries.incrementAndGet()
-              val delayMillis = AsyncExecutor.retryDelayMillis(attempt)
-              logTrace(s"Retry $attempt in $delayMillis ms after ${throwable.getClass.getSimpleName}: $task")
+          if (!AsyncExecutor.isRetryable(throwable)) {
+            fail(throwable)
+          } else {
+            firstRetryableFailureNanos.compareAndSet(0L, System.nanoTime())
+            val remainingNanos = maxRetryWait.toNanos - waitedNanos()
+            if (remainingNanos <= 0L) {
+              retriesExhausted(throwable)
+            } else {
+              val attempt = retries.get() + 1
+              // Never sleep past the retry limit: the last wake-up happens at the limit and gives up there
+              val delayNanos = math.min(AsyncExecutor.retryDelayNanos(attempt), remainingNanos)
+              logTrace(s"Retry $attempt in ${delayNanos / 1000} us after ${throwable.getClass.getSimpleName}: $task")
               // The driver often fails such requests synchronously, inside executeAsync. Retrying on this stack would
               // recurse and spin for as long as the pool stays busy, so retry a little later on another thread.
-              AsyncExecutor.retryLater(() => tryFuture(), delayMillis)
-            } else {
-              fail(new AsyncExecutor.RetriesExhaustedException(
-                s"Gave up after ${retries.get()} retries over ${waitedNanos / 1000000} ms (limit $maxRetryWait) " +
-                  s"because no Cassandra node could take the request: ${throwable.getMessage}", throwable))
+              AsyncExecutor.retryLater(() =>
+                if (waitedNanos() >= maxRetryWait.toNanos) {
+                  retriesExhausted(throwable)
+                } else {
+                  retries.incrementAndGet()
+                  tryFuture()
+                }, delayNanos)
             }
-          } else {
-            fail(throwable)
           }
         }
 
@@ -167,6 +175,13 @@ object AsyncExecutor {
   private[writer] def retryDelayMillis(attempt: Int): Long =
     math.min(MaxRetryDelayMillis, InitialRetryDelayMillis << math.min(math.max(attempt - 1, 0), 30))
 
+  /** [[retryDelayMillis]] in nanoseconds with jitter, uniformly between half and all of it, so that the tasks that
+    * failed together (e.g. when a node's connections filled up) do not all retry in the same instant. */
+  private[writer] def retryDelayNanos(attempt: Int): Long = {
+    val delayNanos = MILLISECONDS.toNanos(retryDelayMillis(attempt))
+    delayNanos / 2 + ThreadLocalRandom.current().nextLong(delayNanos - delayNanos / 2 + 1)
+  }
+
   /** A request that failed with a retryable error (no capacity on any node) for longer than the retry limit.
     * The cause is the last error reported by the driver. */
   class RetriesExhaustedException(message: String, cause: Throwable) extends java.io.IOException(message, cause)
@@ -179,8 +194,8 @@ object AsyncExecutor {
     }
   })
 
-  private def retryLater(retry: () => Unit, delayMillis: Long): Unit =
-    retryScheduler.schedule(new Runnable { override def run(): Unit = retry() }, delayMillis, MILLISECONDS)
+  private def retryLater(retry: () => Unit, delayNanos: Long): Unit =
+    retryScheduler.schedule(new Runnable { override def run(): Unit = retry() }, delayNanos, NANOSECONDS)
 
   /** True for failures that mean "no capacity right now" rather than "this request failed".
     *
