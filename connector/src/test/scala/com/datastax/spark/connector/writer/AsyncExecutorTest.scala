@@ -122,6 +122,17 @@ class AsyncExecutorTest {
     }
   }
 
+  // waitForCurrentlyExecutingTasks must not return while a future it should wait for is not completed yet.
+  @Test
+  def testFuturesAreCompletedWhenWaitReturns() {
+    for (_ <- 1 to 20) {
+      val executor = new AsyncExecutor[Int, String](_ => completedLater(Right("ok")), 8, None, None)
+      val futures = (1 to 8).map(executor.executeAsync)
+      executor.waitForCurrentlyExecutingTasks()
+      futures.forall(_.isCompleted) shouldBe true
+    }
+  }
+
   // A failing handler must neither leak a permit nor leave its future incomplete.
   @Test
   def testThrowingHandlerDoesNotBlockTheExecutor() {
@@ -216,6 +227,17 @@ class AsyncExecutorTest {
   def testRetryDelayGrowsAndIsCapped() {
     (1 to 10).map(AsyncExecutor.retryDelayMillis) shouldBe Seq(1, 2, 4, 8, 16, 32, 64, 100, 100, 100)
     AsyncExecutor.retryDelayMillis(1000) shouldBe 100
+  }
+
+  // Tasks that fail together must not all retry in the same instant.
+  @Test
+  def testRetryDelayHasJitter() {
+    for (attempt <- 1 to 10) {
+      val delayNanos = TimeUnit.MILLISECONDS.toNanos(AsyncExecutor.retryDelayMillis(attempt))
+      val samples = (1 to 200).map(_ => AsyncExecutor.retryDelayNanos(attempt))
+      all(samples) should (be >= delayNanos / 2 and be <= delayNanos)
+      samples.distinct.size should be > 1
+    }
   }
 
   @Test
