@@ -76,7 +76,12 @@ object JoinHelper extends Logging {
     logDebug("Generating Single Key Query Prepared Statement String")
     logDebug(s"SelectedColumns : ${queryParts.selectedColumnRefs} -- JoinColumnNames : $joinColumnNames")
     val columns = queryParts.selectedColumnRefs.map(_.cql).mkString(", ")
-    val joinWhere = joinColumnNames.map(name => s"${CqlIdentifier.fromInternal(name).asCql(true)} = :$name")
+    // The bind marker is quoted like the column, so names with spaces, dots or upper case stay valid CQL. Binding by
+    // name still works: the driver matches an unquoted variable name case-insensitively.
+    val joinWhere = joinColumnNames.map { name =>
+      val quoted = CqlIdentifier.fromInternal(name).asCql(true)
+      s"$quoted = :$quoted"
+    }
     val limitClause = CassandraLimit.limitToClause(queryParts.limitClause)
     val orderBy = queryParts.clusteringOrder.map(_.toCql(tableDef)).getOrElse("")
     val filter = (queryParts.whereClause.predicates ++ joinWhere).mkString(" AND ")
