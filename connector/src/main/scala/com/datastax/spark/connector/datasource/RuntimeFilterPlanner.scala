@@ -194,7 +194,7 @@ private[connector] object RuntimeFilterPlanner extends Logging {
       val stmt = prepareDummyStatement(session, scan.tableDef)
       val converters = stmt.getVariableDefinitions.asScala.map(v => ColumnType.converterToCassandra(v.getType)).toArray
       val metadata = session.getMetadata
-      for (key <- InClauseKeyGenerator.cross(valueSets)) {
+      for (key <- InClauseKeyGenerator.crossIterator(valueSets)) {
         val values = key.map(_.asInstanceOf[AnyRef]).toArray
         val bound = stmt.bind(values.zip(converters).map { case (v, c) => c.convert(v).asInstanceOf[AnyRef] }: _*)
         val routingKey = QueryUtils.getRoutingKeyOrError(bound)

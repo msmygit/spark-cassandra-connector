@@ -1,4 +1,5 @@
 4.3.0
+ * Fix: key lookups of the DataFrame IN to join conversion ignored spark.cassandra.input.fetch.sizeInRows (CASSANALYTICS-173)
  * Fix: joins (joinWithCassandraTable, DataFrame direct join) and DataFrame reads failed on tables whose key column names need quoting in CQL, such as "my key" or "my.key" (CASSANALYTICS-173)
  * Add spark.cassandra.sql.writeClustering (default off): DataFrame writes can ask Spark to cluster rows by partition key and sort them by primary key, so unsorted writes to tables with clustering columns go out in full single-partition batches (CASSANALYTICS-173)
  * Support Spark runtime filtering (dynamic partition pruning) of DataFrame scans: a join on the full partition key with a broadcast side, such as `WHERE k IN (SELECT ...)`, reads only the matching keys or the token ranges holding them instead of the whole table; off by default, enable with spark.cassandra.sql.runtimeFiltering.enabled=true (key lookup limit: spark.cassandra.sql.runtimeFiltering.maxKeyLookups) (CASSANALYTICS-173)

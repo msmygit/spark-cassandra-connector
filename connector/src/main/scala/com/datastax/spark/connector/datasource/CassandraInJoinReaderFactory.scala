@@ -104,7 +104,10 @@ abstract class CassandraBaseKeyLookupReader(
     val resultFuture = SettableFuture.create[Iterator[(CassandraRow, InternalRow)]]
     val leftSide = Iterator.continually(left)
 
-    queryExecutor.executeAsync(bsb.bind(left).executeAs(readConf.executeAs)).onComplete {
+    val statement = bsb.bind(left)
+      .update(_.setPageSize(readConf.fetchSizeInRows))
+      .executeAs(readConf.executeAs)
+    queryExecutor.executeAsync(statement).onComplete {
       case Success(rs) =>
         val resultSet = new PrefetchingResultSetIterator(rs)
         /* This is a much less than ideal place to actually rate limit, we are buffering
@@ -182,7 +185,7 @@ class CassandraKeyLookupCountReader(
 
 object InClauseKeyGenerator {
   def getIterator(index: Int, totalPartitions: Int, inClauses: Seq[In]): Iterator[CassandraRow] = {
-    val values = cross(inClauses.map(_.values.to(LazyList))) //We need to enumerate our cross product lazily
+    val values = crossIterator(inClauses.map(_.values.toSeq)) // The cross product can be large: enumerate it lazily
     val columns = inClauses.map(_.attribute)
     val rowMetadata = CassandraRowMetadata.fromColumnNames(columns.toIndexedSeq)
     values
@@ -190,16 +193,14 @@ object InClauseKeyGenerator {
       .zipWithIndex
       .filter { case (_, dataIndex) => dataIndex % totalPartitions == index }
       .map { case (data, _) => new CassandraRow(rowMetadata, data) }
-      .iterator
   }
 
-  def cross(iter: Iterable[Iterable[_]]): Iterable[List[_]] = {
-    iter.headOption match {
-      case Some(left) => for {
-        leftElement <- left
-        rightElement <- cross(iter.tail)
-      } yield leftElement :: rightElement
-      case None => Iterable(Nil)
+  /** The cross product of `valueSets` (one list per combination, in the order of `valueSets`), enumerated lazily:
+    * only the current combination is held in memory, never the whole product. */
+  def crossIterator[A](valueSets: Seq[Seq[A]]): Iterator[List[A]] =
+    if (valueSets.isEmpty) {
+      Iterator.single(Nil)
+    } else {
+      valueSets.head.iterator.flatMap(value => crossIterator(valueSets.tail).map(value :: _))
     }
-  }
 }
