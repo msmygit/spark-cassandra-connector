@@ -8,6 +8,15 @@ if [ "$#" -lt 1 ]; then
 fi
 
 
+# Where `sbt doc` wrote the ScalaDoc of a module. It depends on the release: up to 3.5.x sbt 1 wrote
+# <module>/target/scala-<default Scala version, 2.12>/api, from 4.3.0 sbt 2 writes
+# target/out/jvm/scala-2.13.x/<artifact>/api. The most recently written directory is the one just generated.
+api_dir() {
+    local module=$1 artifact=spark-cassandra-connector
+    [ "$module" != connector ] && artifact=$artifact-$module
+    ls -td "$SCC_HOME/$module"/target/scala-*/api "$SCC_HOME"/target/out/jvm/scala-*/"$artifact"/api 2>/dev/null | head -1
+}
+
 rm -r $OUTPUT
 mkdir -p $OUTPUT
 echo "SPARK CASSANDRA CONNECTOR HOME IS $SCC_HOME"
@@ -23,9 +32,13 @@ for VERSION in $@ ;do
     mkdir $OUTPUT/$VERSION
 
     for MODULE in connector driver test-support; do
-        FOLDER=$SCC_HOME/$MODULE
-        echo "COPYING $FOLDER to $OUTPUT/$VERSION/$MODULE"
-        cp -vr $FOLDER/target/scala-2.13/api $OUTPUT/$VERSION/$MODULE
+        API=$(api_dir $MODULE)
+        if [ -z "$API" ]; then
+            echo "No ScalaDoc found for $MODULE of $VERSION, skipping"
+            continue
+        fi
+        echo "COPYING $API to $OUTPUT/$VERSION/$MODULE"
+        cp -vr "$API" $OUTPUT/$VERSION/$MODULE
     done
 done
 git checkout gh-pages
