@@ -18,7 +18,7 @@
 
 package org.apache.spark.sql.cassandra
 
-import org.apache.spark.sql.connector.expressions.{FieldReference, NamedReference}
+import org.apache.spark.sql.connector.expressions.{FieldReference, LogicalExpressions, NamedReference, Transform}
 import org.apache.spark.sql.connector.expressions.filter.Predicate
 import org.apache.spark.sql.sources.Filter
 
@@ -27,6 +27,10 @@ object ColumnReferences {
 
   /** A reference to the top-level column `name`; the name is not parsed, so dots and quotes stay part of it. */
   def column(name: String): NamedReference = FieldReference.column(name)
+
+  /** The identity transform of the top-level column `name`. Unlike `Expressions.identity(name)`, it does not parse
+    * the name, which fails for names with spaces and splits names with dots into nested fields. */
+  def identity(name: String): Transform = LogicalExpressions.identity(column(name))
 
   /** The attribute name Spark gives a V1 runtime filter on column `name` (the name quoted with backticks if needed). */
   def filterAttributeName(name: String): String = FieldReference.column(name).toString
