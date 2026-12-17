@@ -148,10 +148,14 @@ private[connector] object RuntimeFilterPlanner extends Logging {
         s"scanning all of them")
       partitions
     } else {
+      // keyCount counts distinct Spark values, so it is at least the number of distinct Cassandra keys.
+      // If it is at most maxKeyLookups, read each key; otherwise it is at most maxKeysForPruning (checked
+      // above), so scan only the token ranges holding a key.
+      val useKeyLookups = keyCount <= maxKeyLookups
       try {
         val tf = TokenFactory.forSystemLocalPartitioner(scan.connector).asInstanceOf[TokenFactory[Any, Token[Any]]]
         val typed = cassandraPartitions.map(_.asInstanceOf[CassandraPartition[Any, Token[Any]]])
-        val planned = planWithTokens[Any, Token[Any]](scan, typed, valueSets, maxKeyLookups, maxKeysForPruning)(tf)
+        val planned = planWithTokens[Any, Token[Any]](scan, typed, valueSets, useKeyLookups)(tf)
         logInfo(s"Runtime filter on $table: $keyCount partition keys, ${partitions.length} -> ${planned.length} " +
           s"partitions (${planned.headOption.map(_.getClass.getSimpleName).getOrElse("none")})")
         planned
@@ -169,8 +173,7 @@ private[connector] object RuntimeFilterPlanner extends Logging {
     scan: CassandraScan,
     partitions: Array[CassandraPartition[V, T]],
     valueSets: Seq[Seq[Any]],
-    maxKeyLookups: Long,
-    maxKeysForPruning: Long)(implicit tf: TokenFactory[V, T]): Array[InputPartition] = {
+    useKeyLookups: Boolean)(implicit tf: TokenFactory[V, T]): Array[InputPartition] = {
 
     implicit val bounds: RangeBounds[IndexedRange[V, T], T] = new RangeBounds[IndexedRange[V, T], T] {
       override def start(r: IndexedRange[V, T]): T = r.range.range.start
@@ -187,28 +190,38 @@ private[connector] object RuntimeFilterPlanner extends Logging {
     } yield IndexedRange(r, partitionIndex, position)
     val rangeIndex = new BucketingRangeIndex[IndexedRange[V, T], T](ranges)
 
-    // The range of every distinct key, by its serialized partition key: Spark values that convert to the same
-    // Cassandra key (e.g. timestamps differing in microseconds) must be read once, or rows would repeat.
+    // For key lookups, every distinct key and its range, by its serialized partition key: Spark values
+    // that convert to the same Cassandra key (e.g. timestamps differing in microseconds) must be read once,
+    // or rows would repeat. For token pruning, only the (partition, position) of each token range holding
+    // a key.
     val keysByRoutingKey = mutable.LinkedHashMap.empty[ByteBuffer, (Array[AnyRef], IndexedRange[V, T])]
+    val keptRanges = mutable.HashSet.empty[(Int, Int)]
     scan.connector.withSessionDo { session =>
       val stmt = prepareDummyStatement(session, scan.tableDef)
       val converters = stmt.getVariableDefinitions.asScala.map(v => ColumnType.converterToCassandra(v.getType)).toArray
       val metadata = session.getMetadata
+
+      def rangeOf(routingKey: ByteBuffer): IndexedRange[V, T] = {
+        val token = tf.tokenFromString(MetadataHook.newTokenAsString(metadata, routingKey))
+        rangeIndex.rangesContaining(token).headOption.getOrElse(
+          throw new IllegalStateException(s"No token range of the scan contains token $token"))
+      }
+
       for (key <- InClauseKeyGenerator.crossIterator(valueSets)) {
         val values = key.map(_.asInstanceOf[AnyRef]).toArray
         val bound = stmt.bind(values.zip(converters).map { case (v, c) => c.convert(v).asInstanceOf[AnyRef] }: _*)
         val routingKey = QueryUtils.getRoutingKeyOrError(bound)
-        if (!keysByRoutingKey.contains(routingKey)) {
-          val token = tf.tokenFromString(MetadataHook.newTokenAsString(metadata, routingKey))
-          val range = rangeIndex.rangesContaining(token).headOption.getOrElse(
-            throw new IllegalStateException(s"No token range of the scan contains token $token"))
-          keysByRoutingKey.put(routingKey, (values, range))
+        if (!useKeyLookups) {
+          val range = rangeOf(routingKey)
+          keptRanges.add((range.partition, range.position))
+        } else if (!keysByRoutingKey.contains(routingKey)) {
+          keysByRoutingKey.put(routingKey, (values, rangeOf(routingKey)))
         }
       }
     }
 
-    val keyCount = keysByRoutingKey.size
-    if (keyCount <= maxKeyLookups) {
+    if (useKeyLookups) {
+      val keyCount = keysByRoutingKey.size
       // One partition per original partition holding keys, on the same replicas; split big ones so the lookups
       // keep the scan's parallelism
       val maxKeysPerPartition = math.max(1, math.ceil(keyCount.toDouble / partitions.length).toInt)
@@ -219,16 +232,13 @@ private[connector] object RuntimeFilterPlanner extends Logging {
       lookups.zipWithIndex.map { case ((endpoints, keys), index) =>
         CassandraKeyLookupPartition(index, endpoints, keys.toArray): InputPartition
       }.toArray
-    } else if (keyCount <= maxKeysForPruning) {
-      val keptRanges = keysByRoutingKey.values.map { case (_, r) => (r.partition, r.position) }.toSet
+    } else {
       partitions.zipWithIndex.flatMap { case (p, partitionIndex) =>
         val kept = p.tokenRanges.toSeq.zipWithIndex.collect {
           case (r, position) if keptRanges.contains((partitionIndex, position)) => r
         }
         if (kept.isEmpty) None else Some(p.copy(tokenRanges = kept))
       }.zipWithIndex.map { case (p, index) => p.copy(index = index): InputPartition }
-    } else {
-      partitions.map(p => p: InputPartition)
     }
   }
 }
