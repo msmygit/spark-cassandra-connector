@@ -23,11 +23,13 @@ import com.datastax.oss.driver.api.querybuilder.QueryBuilder
 import com.datastax.spark.connector.cql.{CassandraConnector, TableDef}
 import com.datastax.spark.connector.datasource.CassandraSourceUtil.consolidateConfs
 import com.datastax.spark.connector.RowsInBatch
+import com.datastax.spark.connector.util.Logging
 import com.datastax.spark.connector.writer.{BatchGroupingKey, TTLOption, TimestampOption, WriteConf}
 import org.apache.spark.SparkConf
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.cassandra.ColumnReferences
 import org.apache.spark.sql.cassandra.CassandraSourceRelation.{TTLParam, WriteClusteringParam, WriteTimeParam}
+import org.apache.spark.sql.catalyst.expressions.RowOrdering
 import org.apache.spark.sql.connector.distributions.{Distribution, Distributions}
 import org.apache.spark.sql.connector.expressions.{Expression, Expressions, SortDirection, SortOrder}
 import org.apache.spark.sql.connector.write._
@@ -85,9 +87,14 @@ case class CassandraWriteBuilder(
   private val connector = CassandraConnector(consolidatedConf)
   private val writeConf = initialWriteConf.copy(ttl = ttlWriteOption, timestamp = timestampWriteOption)
 
+  // Decided when the builder is created, not in build(): with overwrite Spark calls truncate() before
+  // build(), so an invalid setting must fail before the table is truncated.
+  private val writeClustering =
+    CassandraWriteClustering.clustering(tableDef, writeConf, consolidatedConf, inputSchema)
+
   override def build(): Write = {
     val bulkWrite = getWrite()
-    CassandraWriteClustering.clustering(tableDef, writeConf, consolidatedConf) match {
+    writeClustering match {
       case Some(clustering) => ClusteredCassandraWrite(bulkWrite, clustering)
       case None => CassandraWrite(bulkWrite)
     }
@@ -155,7 +162,7 @@ case class ClusteredCassandraWrite(bulkWrite: CassandraBulkWrite, clustering: Ca
 /** Columns to cluster a write by (the partition key) and to sort it by (the primary key). */
 case class CassandraWriteClustering(distributionColumns: Seq[String], orderingColumns: Seq[String])
 
-object CassandraWriteClustering {
+object CassandraWriteClustering extends Logging {
 
   sealed trait Setting
   case object Auto extends Setting
@@ -180,7 +187,22 @@ object CassandraWriteClustering {
       writeConf.batchSize != RowsInBatch(1) &&
       !tableDef.columns.exists(_.isCounterColumn)
 
-  def clustering(tableDef: TableDef, writeConf: WriteConf, conf: SparkConf): Option[CassandraWriteClustering] = {
+  /** Whether Spark can sort the rows of `schema` by every column of `clustering`. Not if a primary key column
+    * is a map (a frozen map in Cassandra): Spark cannot sort maps, and rejects a write plan that sorts by
+    * one. */
+  def sortable(clustering: CassandraWriteClustering, schema: StructType): Boolean =
+    clustering.orderingColumns.forall { c =>
+      schema.find(_.name == c).exists(f => RowOrdering.isOrderable(f.dataType))
+    }
+
+  /** The clustering of a write of rows of `schema`, if it is enabled and Spark can sort the rows. Throws for
+    * an invalid setting. */
+  def clustering(
+    tableDef: TableDef,
+    writeConf: WriteConf,
+    conf: SparkConf,
+    schema: StructType): Option[CassandraWriteClustering] = {
+
     val enabled = setting(conf) match {
       case On => true
       case Off => false
@@ -189,7 +211,15 @@ object CassandraWriteClustering {
     if (enabled) {
       Some(CassandraWriteClustering(
         tableDef.partitionKey.map(_.columnName),
-        tableDef.primaryKey.map(_.columnName)))
+        tableDef.primaryKey.map(_.columnName))).filter { clustering =>
+        val canSort = sortable(clustering, schema)
+        if (!canSort) {
+          val table = s"${tableDef.keyspaceName}.${tableDef.tableName}"
+          logInfo(s"Not clustering the write to $table: Spark cannot sort its primary key " +
+            clustering.orderingColumns.mkString("[", ", ", "]"))
+        }
+        canSort
+      }
     } else {
       None
     }
