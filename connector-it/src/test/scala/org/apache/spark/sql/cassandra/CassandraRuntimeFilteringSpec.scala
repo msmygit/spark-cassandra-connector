@@ -304,6 +304,19 @@ class CassandraRuntimeFilteringSpec extends SparkCassandraITFlatSpecBase with De
       tokenRangeCount(partitions.head) should be < tokenRangeCount(all)
     }
 
+  it should "scan only the token ranges holding the keys with more keys than maxKeyLookups" in
+    withConfig(NoDirectJoin, RuntimeFilteringMaxKeyLookupsParam.name -> 1) {
+      val partitions = runtimeFiltered(big.join(keys(1, 2, 3), "k"))
+      partitions should have size 1
+      partitions.head.foreach(_ shouldBe a[CassandraPartition[_, _]])
+      tokenRangeCount(partitions.head) should be <= 3
+    }
+
+  it should "use key lookups when the key count equals maxKeyLookups" in
+    withConfig(NoDirectJoin, RuntimeFilteringMaxKeyLookupsParam.name -> 3) {
+      shouldBeKeyLookups(runtimeFiltered(big.join(keys(1, 2, 3), "k")), keyCount = 3)
+    }
+
   it should "scan all token ranges if nearly all of them hold a key" in
     withConfig(NoDirectJoin, RuntimeFilteringMaxKeyLookupsParam.name -> 0) {
       val all = fullScanPartitions(big)
