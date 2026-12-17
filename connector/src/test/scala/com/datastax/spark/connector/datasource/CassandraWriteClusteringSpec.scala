@@ -24,6 +24,7 @@ import com.datastax.spark.connector.types.{CounterType, IntType, TextType}
 import com.datastax.spark.connector.writer.{BatchGroupingKey, WriteConf}
 import org.apache.spark.SparkConf
 import org.apache.spark.sql.cassandra.CassandraSourceRelation.WriteClusteringParam
+import org.apache.spark.sql.types.{ArrayType, IntegerType, MapType, StringType, StructField, StructType}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -41,11 +42,16 @@ class CassandraWriteClusteringSpec extends AnyFlatSpec with Matchers {
 
   private def conf(setting: String) = new SparkConf().set(WriteClusteringParam.name, setting)
 
+  /** The input of a write to `table`: its columns, as ints and strings */
+  private def schemaOf(table: TableDef): StructType = StructType(table.columns.map { c =>
+    StructField(c.columnName, if (c.columnType == IntType) IntegerType else StringType)
+  })
+
   private def clustering(table: TableDef, setting: String, writeConf: WriteConf = WriteConf()) =
-    CassandraWriteClustering.clustering(table, writeConf, conf(setting))
+    CassandraWriteClustering.clustering(table, writeConf, conf(setting), schemaOf(table))
 
   "Write clustering" should "be off by default" in {
-    CassandraWriteClustering.clustering(wide, WriteConf(), new SparkConf()) shouldBe None
+    CassandraWriteClustering.clustering(wide, WriteConf(), new SparkConf(), schemaOf(wide)) shouldBe None
     CassandraWriteClustering.setting(new SparkConf()) shouldBe CassandraWriteClustering.Off
   }
 
@@ -74,6 +80,17 @@ class CassandraWriteClusteringSpec extends AnyFlatSpec with Matchers {
   it should "never cluster when off" in {
     clustering(wide, "off") shouldBe None
     clustering(wide, "false") shouldBe None
+  }
+
+  it should "be off when Spark cannot sort a primary key column" in {
+    def withKeyType(dataType: org.apache.spark.sql.types.DataType) =
+      StructType(schemaOf(wide).map(f => if (f.name == "c2") f.copy(dataType = dataType) else f))
+    // A frozen map clustering column
+    def clusteringWith(keyType: org.apache.spark.sql.types.DataType) =
+      CassandraWriteClustering.clustering(wide, WriteConf(), conf("on"), withKeyType(keyType))
+    clusteringWith(MapType(IntegerType, StringType)) shouldBe None
+    // A frozen list or set is an array, which Spark can sort
+    clusteringWith(ArrayType(IntegerType)) shouldBe defined
   }
 
   it should "accept any case and reject unknown values" in {

@@ -42,7 +42,7 @@ class CassandraWriteClusteringSpec extends SparkCassandraITFlatSpecBase with Def
   override lazy val conn = CassandraConnector(defaultConf)
 
   private val tables = Seq("wide_off", "wide_on", "wide_auto", "wide_ttl", "wide_overwrite", "wide_sql",
-    "wide_stream")
+    "wide_stream", "wide_kept")
 
   override def beforeClass {
     setupCassandraCatalog
@@ -51,6 +51,8 @@ class CassandraWriteClusteringSpec extends SparkCassandraITFlatSpecBase with Def
       for (t <- tables) session.execute(s"CREATE TABLE $ks.$t (p int, c int, v text, PRIMARY KEY (p, c))")
       session.execute(s"CREATE TABLE $ks.narrow (k int PRIMARY KEY, v text)")
       session.execute(s"CREATE TABLE $ks.counters (k int, c int, n counter, PRIMARY KEY (k, c))")
+      session.execute(
+        s"CREATE TABLE $ks.map_key (p int, c frozen<map<int, text>>, v text, PRIMARY KEY (p, c))")
       session.execute(
         s"""CREATE TABLE $ks.mixed ("Part" int, part2 text, "Clu" int, "Value" text,
            |PRIMARY KEY (("Part", part2), "Clu"))""".stripMargin)
@@ -147,6 +149,26 @@ class CassandraWriteClusteringSpec extends SparkCassandraITFlatSpecBase with Def
     clusteringOf(plans) shouldBe defined
     read("wide_overwrite") shouldBe expectedWide
   }
+
+  it should "not truncate the table when the setting is invalid" in {
+    write(wideInput, "wide_kept")
+    // Spark truncates (overwrite) before it builds the write: the setting must be rejected before that
+    withConfig(WriteClusteringParam.name, "sometimes") {
+      val error = the[Exception] thrownBy wideInput.write.cassandraFormat("wide_kept", ks)
+        .option("confirm.truncate", "true").mode("overwrite").save()
+      Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null)
+        .exists(_.getMessage.contains("is not a valid")) shouldBe true
+    }
+    read("wide_kept") shouldBe expectedWide
+  }
+
+  it should "not be clustered when Spark cannot sort a primary key column" in
+    withConfig(WriteClusteringParam.name, "on") {
+      // A frozen map clustering column is a Spark map, which Spark cannot sort
+      val input = (0 until 100).map(i => (i % 10, Map(i -> s"m$i"), s"v$i")).toDF("p", "c", "v")
+      clusteringOf(write(input, "map_key")) shouldBe None
+      spark.read.cassandraFormat("map_key", ks).load().count() shouldBe 100
+    }
 
   it should "work with SQL INSERT through the catalog" in withConfig(WriteClusteringParam.name, "on") {
     wideInput.createOrReplaceTempView("wc_input")
