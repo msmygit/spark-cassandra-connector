@@ -54,6 +54,26 @@ The first trial writes the main table (500k rows by default, a few seconds) and 
 table, so later trials and runs reuse it. Everything lives in the keyspace `connector_benchmarks`; drop it to
 start from scratch.
 
+## Running on GitHub Actions
+
+The **JMH Benchmarks** workflow (`.github/workflows/benchmarks.yml`) runs the benchmarks on a GitHub runner, on
+demand only, like the JMH workflow of Apache Iceberg: in the repository (or your fork), open Actions > JMH
+Benchmarks > Run workflow, pick the branch, and set:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `ref` | empty: the branch picked above | branch, tag or commit to benchmark; it must contain `connector-benchmarks` |
+| `cassandra_version` | `5.0.9` | the Cassandra version ccm starts (one node, `auto_snapshot: false`); 3.x and 4.x run on JDK 8, 5.x on JDK 11 |
+| `benchmarks` | empty: all | JMH benchmark regex, e.g. `RuntimeFilteringBenchmark` |
+| `jmh_options` | empty | extra JMH options, e.g. `-p rows=100000 -wi 1 -i 3 -prof gc` |
+
+From the command line: `gh workflow run benchmarks.yml --ref <branch> -f benchmarks=RuntimeFilteringBenchmark`.
+
+The job shows the results table in its summary and uploads an artifact `jmh-results-<run id>-cassandra-<version>`
+(kept 30 days) with `jmh-result.json` (`-rf json`), the full output `jmh-output.txt`, and the Cassandra node logs
+if the run failed. A failing result check fails the job (`-foe true`). Runners are small shared machines: compare
+runs of this workflow with each other, ideally dispatched one after the other, not with numbers from elsewhere.
+
 ## Benchmarks
 
 | Benchmark | Parameters | What is measured |

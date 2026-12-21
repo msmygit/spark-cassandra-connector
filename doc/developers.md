@@ -68,7 +68,8 @@ settings on the same machine before and after a performance-related change:
 ```
 
 See `connector-benchmarks/README.md` for setting up the Cassandra node, the benchmarks and their parameters, and
-how to read and compare results. `connectorIt/testOnly *JmhBenchmarksSmokeSpec` runs every benchmark once with
+how to read and compare results. The manually started **JMH Benchmarks** GitHub workflow runs them on a GitHub
+runner against a ccm node and uploads the JSON results as an artifact. `connectorIt/testOnly *JmhBenchmarksSmokeSpec` runs every benchmark once with
 tiny data, through JMH, against the integration test cluster.
 
 ### Merge Path
