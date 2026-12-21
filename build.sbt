@@ -142,8 +142,35 @@ lazy val connectorIt = (project in file("connector-it"))
   .dependsOn(
     connector % "compile->compile;test->test",
     testSupport % "test",
-    driver
+    driver,
+    // JmhBenchmarksSmokeSpec runs every benchmark once through JMH: it needs the generated benchmark classes
+    connectorBenchmarks % "test->jmh"
   )
+
+/** JMH benchmarks of the connector against a running Cassandra node (see connector-benchmarks/README.md). Run
+  * them with `connectorBenchmarks/Jmh/run [JMH options] [benchmark regex]`. Not aggregated by `root`, so
+  * `test`, `package` and `assembly` do not build them, and never published: JMH is GPLv2 with the Classpath
+  * Exception. */
+lazy val connectorBenchmarks = (project in file("connector-benchmarks"))
+  .enablePlugins(JmhPlugin)
+  .disablePlugins(AssemblyPlugin)
+  .settings(commonSettings)
+  .settings(
+    crossScalaVersions := supportedScalaVersions,
+    name := "spark-cassandra-connector-benchmarks",
+    publish / skip := true,
+    // The connector gets Spark from the Spark distribution (`provided`); the benchmarks run without one, and
+    // `Jmh/run` uses the runtime classpath, so Spark is a compile dependency here
+    libraryDependencies ++= Dependencies.Spark.dependencies.map(_.withConfigurations(None))
+      :+ (Dependencies.TestCommon.scalaTest % "test"),
+    // JMH forks one JVM per benchmark and passes it the options of the JVM it runs in: sbt forks that one
+    // with these options and JdkOptions.addOpens (from commonSettings), so Spark gets its --add-opens there
+    // too.
+    // The log configuration has its own name, so it does not replace the one of connectorIt.
+    Jmh / run / fork := true,
+    javaOptions += "-Dlog4j2.configurationFile=log4j2-benchmarks.properties"
+  )
+  .dependsOn(connector)
 
 lazy val testSupport = (project in file("test-support"))
   .disablePlugins(AssemblyPlugin)

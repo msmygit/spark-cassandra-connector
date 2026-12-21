@@ -29,10 +29,11 @@ JAVA_HOME=/path/to/jdk17 JAVA11_HOME=/path/to/jdk11 CCM_CASSANDRA_VERSION=5.0.9 
 
 Each parallel test group starts its nodes on its own loopback range
 (`127.<group>.0.<node>`). Linux accepts the whole `127.0.0.0/8` range, but macOS only
-configures `127.0.0.1`, so add the aliases first (they are removed on reboot):
+configures `127.0.0.1`, so add the aliases first (they are removed on reboot). sbt prints the groups when the
+tests start (`[T0]` ... `[T13]`); extend the range if there are more:
 
 ```shell
-for g in $(seq 0 12); do for c in 0 1; do for n in 1 2 3 4; do
+for g in $(seq 0 13); do for c in 0 1; do for n in 1 2 3 4; do
   [ "$g.$c.$n" = "0.0.1" ] && continue
   sudo ifconfig lo0 alias 127.$g.$c.$n up
 done; done; done
@@ -55,12 +56,20 @@ probably be the first place to look for anyone considering adding code.
 There are many examples of executing a feature of the connector with
 Cassandra and Spark nodes and are the core of our test coverage.
 
-### Benchmark
+### Benchmarks
 
-`testing/benchmark/` holds an end-to-end benchmark (writes, scans, pushdown, joins, cache and shuffle of
-Cassandra rows) that runs in `spark-shell` against one local Cassandra node. Use it to compare two builds,
-Spark versions, JDKs or settings on the same machine before and after a performance-related change; see
-`testing/benchmark/README.md` for how to run it and how to read the results.
+`connector-benchmarks/` holds [JMH](https://github.com/openjdk/jmh) benchmarks of the connector (writes, scans,
+pushdown, joins, runtime filtering, write clustering, cache and shuffle of Cassandra rows) that run against a
+Cassandra node, the same way the Spark benchmarks of Apache Iceberg use JMH. Use them to compare builds, JDKs or
+settings on the same machine before and after a performance-related change:
+
+```shell
+./sbt/sbt "connectorBenchmarks/Jmh/run RuntimeFilteringBenchmark"
+```
+
+See `connector-benchmarks/README.md` for setting up the Cassandra node, the benchmarks and their parameters, and
+how to read and compare results. `connectorIt/testOnly *JmhBenchmarksSmokeSpec` runs every benchmark once with
+tiny data, through JMH, against the integration test cluster.
 
 ### Merge Path
 
