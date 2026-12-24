@@ -19,9 +19,8 @@
 
 End-to-end benchmarks of the connector with [JMH](https://github.com/openjdk/jmh), run against a Cassandra node:
 writes, scans, pushdown, joins, runtime filtering, write clustering, and cache and shuffle of Cassandra rows.
-They follow the [Spark benchmarks of Apache Iceberg](https://github.com/apache/iceberg/blob/main/site/docs/benchmarks.md):
-a local Spark session per JMH trial, one measured invocation per iteration (`SingleShotTime`), 3 warm-up and 5
-measured iterations in 1 forked JVM, and settings to compare as JMH parameters.
+They use a local Spark session per JMH trial, one measured invocation per iteration (`SingleShotTime`), 3 warm-up
+and 5 measured iterations in 1 forked JVM, and settings to compare as JMH parameters.
 
 Use them to compare builds, JDKs or settings on the same machine. Spark and Cassandra share one host, so only
 the relative difference between runs on the same machine means something, not the absolute numbers.
@@ -57,8 +56,7 @@ start from scratch.
 ## Running on GitHub Actions
 
 The **JMH Benchmarks** workflow (`.github/workflows/benchmarks.yml`) runs the benchmarks on a GitHub runner, on
-demand only, like the JMH workflow of Apache Iceberg: in the repository (or your fork), open Actions > JMH
-Benchmarks > Run workflow, pick the branch, and set:
+demand only: in the repository (or your fork), open Actions > JMH Benchmarks > Run workflow, pick the branch, and set:
 
 | Input | Default | Meaning |
 |---|---|---|

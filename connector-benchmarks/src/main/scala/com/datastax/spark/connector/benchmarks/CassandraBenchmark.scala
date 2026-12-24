@@ -36,9 +36,8 @@ import org.openjdk.jmh.annotations._
   * the keyspace (`connector_benchmarks`).
   *
   * Spark jobs take milliseconds to seconds and are not repeatable at the nanosecond level, so every
-  * invocation is measured on its own (`SingleShotTime`), as the Spark benchmarks of Apache Iceberg do. The
-  * defaults (3 warm-up and 5 measured iterations, 1 fork) can be changed with JMH's `-wi`, `-i` and `-f`
-  * options. */
+  * invocation is measured on its own (`SingleShotTime`). The defaults (3 warm-up and 5 measured iterations,
+  * 1 fork) can be changed with JMH's `-wi`, `-i` and `-f` options. */
 @State(Scope.Benchmark)
 @BenchmarkMode(Array(Mode.SingleShotTime))
 @OutputTimeUnit(TimeUnit.MILLISECONDS)

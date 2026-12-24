@@ -60,8 +60,8 @@ Cassandra and Spark nodes and are the core of our test coverage.
 
 `connector-benchmarks/` holds [JMH](https://github.com/openjdk/jmh) benchmarks of the connector (writes, scans,
 pushdown, joins, runtime filtering, write clustering, cache and shuffle of Cassandra rows) that run against a
-Cassandra node, the same way the Spark benchmarks of Apache Iceberg use JMH. Use them to compare builds, JDKs or
-settings on the same machine before and after a performance-related change:
+Cassandra node. Use them to compare builds, JDKs or settings on the same machine before and after a
+performance-related change:
 
 ```shell
 ./sbt/sbt "connectorBenchmarks/Jmh/run RuntimeFilteringBenchmark"

@@ -16,9 +16,9 @@
 #
 
 # Runs the JMH benchmarks of connector-benchmarks against one Cassandra node started with ccm, on demand only
-# (Actions > JMH Benchmarks > Run workflow), like the "JMH Benchmarks" workflow of Apache Iceberg. The results are
-# uploaded as an artifact (JMH JSON and the full log) and shown in the job summary. GitHub runners are shared and
-# small: compare runs of the same workflow with each other, not with numbers measured elsewhere.
+# (Actions > JMH Benchmarks > Run workflow). The results are uploaded as an artifact (JMH JSON and the full
+# log) and shown in the job summary. GitHub runners are shared and small: compare runs of the same workflow
+# with each other, not with numbers measured elsewhere.
 name: JMH Benchmarks
 
 on:
