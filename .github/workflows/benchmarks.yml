@@ -102,19 +102,36 @@ jobs:
 
       - name: Start Cassandra ${{ inputs.cassandra_version }}
         env:
-          JAVA8_HOME: ${{ env.JAVA_HOME_8_X64 }}
+          JDK8_HOME: ${{ env.JAVA_HOME_8_X64 }}
           JAVA11_HOME: ${{ env.JAVA_HOME_11_X64 }}
+          # ccm is Python: without this its stdout is buffered and lost when it fails
+          PYTHONUNBUFFERED: "1"
         run: |
+          set -x
+          # ccm reads every JAVA<n>_HOME: only set JAVA8_HOME when JDK 8 was installed (Cassandra < 5)
+          if [ -n "$JDK8_HOME" ]; then export JAVA8_HOME="$JDK8_HOME"; fi
           case "$CASSANDRA_VERSION" in 5.*) jvm=11 ;; *) jvm=8 ;; esac
           mkdir -p "$CCM_DIR"
           ccm create bench -v "$CASSANDRA_VERSION" --config-dir="$CCM_DIR"
           ccm populate -n 1 -i 127.0.0. --config-dir="$CCM_DIR"
           # The write benchmarks truncate their tables every iteration: no snapshot for each truncate
           ccm updateconf 'auto_snapshot: false' --config-dir="$CCM_DIR"
-          ccm start --jvm-version=$jvm --wait-for-binary-proto --config-dir="$CCM_DIR"
+          # Started like the integration tests start their nodes (CcmBridge / StandardModeExecutor)
+          if ! ccm start -v --jvm-version=$jvm --wait-for-binary-proto --skip-wait-other-notice \
+              --jvm_arg=-Dcassandra.superuser_setup_delay_ms=0 --jvm_arg=-Dcassandra.ring_delay_ms=1000 \
+              --jvm_arg=-Dcassandra.skip_sync=true --config-dir="$CCM_DIR"; then
+            echo "::error::Cassandra did not start, its logs follow"
+            ls -la "$CCM_DIR"/bench/node1/logs || true
+            for f in "$CCM_DIR"/bench/node1/logs/*; do echo "===== $f"; tail -n 200 "$f"; done
+            exit 1
+          fi
           ccm status --config-dir="$CCM_DIR"
 
       - name: Run the benchmarks
+        env:
+          # The build derives its version from `git describe --tags`, which fails on the shallow, tag-less
+          # checkout; the version does not matter for benchmarks (main.yml does the same)
+          PUBLISH_VERSION: benchmark
         run: |
           set -o pipefail
           set -f # no glob expansion of the inputs
