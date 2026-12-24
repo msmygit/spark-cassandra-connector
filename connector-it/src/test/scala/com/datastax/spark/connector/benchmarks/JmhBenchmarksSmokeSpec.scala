@@ -27,8 +27,8 @@ import org.openjdk.jmh.runner.{BenchmarkList, Runner, RunnerException}
 
 import scala.jdk.CollectionConverters._
 
-/** Runs every JMH benchmark of connector-benchmarks once, through the JMH runner, with tiny data against the
-  * test cluster: they must all run and return the results they check. Timings are not looked at.
+/** Runs every JMH benchmark of connector-benchmarks through the JMH runner with tiny data against the
+  * test cluster, exercising the iteration fixtures repeatedly. Timings are not looked at.
   *
   * SeparateJVM: the benchmarks create and stop their own Spark sessions, which must not touch the shared
   * session of other suites. JMH runs in this JVM (no fork), so the connection settings are system
@@ -76,12 +76,12 @@ class JmhBenchmarksSmokeSpec extends SparkCassandraITFlatSpecBase with DefaultCl
     listed shouldBe expectedBenchmarks.keySet
   }
 
-  "Every JMH benchmark" should "run once and return the results it checks" in {
+  "Every JMH benchmark" should "run multiple iterations and return the results it checks" in {
     val options = new OptionsBuilder()
       .include(s"$BenchmarkPackage\\..*")
       .forks(0) // in this JVM, against the test cluster
-      .warmupIterations(0)
-      .measurementIterations(1)
+      .warmupIterations(1)
+      .measurementIterations(2)
       .param("rows", "2000")
       .param("keyCount", "100")
       .shouldFailOnError(true) // a failed result check fails the run
@@ -96,6 +96,6 @@ class JmhBenchmarksSmokeSpec extends SparkCassandraITFlatSpecBase with DefaultCl
 
     val trials = results.groupBy(_.getParams.getBenchmark).view.mapValues(_.size).toMap
     trials shouldBe expectedBenchmarks
-    all(results.map(_.getPrimaryResult.getSampleCount)) shouldBe 1L
+    all(results.map(_.getPrimaryResult.getSampleCount)) shouldBe 2L
   }
 }

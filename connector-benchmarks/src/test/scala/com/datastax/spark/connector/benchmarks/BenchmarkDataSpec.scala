@@ -23,7 +23,7 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-/** The expected results the benchmarks check against, and the inputs they write. No Cassandra needed. */
+/** The expected results the benchmarks check against, and the inputs they write. */
 class BenchmarkDataSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
 
   private lazy val spark = SparkSession.builder().master("local[2]").appName(getClass.getSimpleName)

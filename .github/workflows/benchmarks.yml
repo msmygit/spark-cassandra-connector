@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch, tag or commit to benchmark (empty: the branch selected above). It must contain connector-benchmarks.'
+        description: 'Branch, tag or commit to benchmark (empty: the branch selected above)'
         required: false
         default: ''
       cassandra_version:

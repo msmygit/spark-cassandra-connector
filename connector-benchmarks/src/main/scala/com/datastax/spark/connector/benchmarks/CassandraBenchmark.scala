@@ -23,9 +23,11 @@ import java.util.concurrent.TimeUnit
 import com.datastax.spark.connector._
 import com.datastax.spark.connector.cql.CassandraConnector
 import org.apache.spark.sql.cassandra._
-import org.apache.spark.sql.{DataFrame, SparkSession}
+import org.apache.spark.sql.SparkSession
 import org.apache.spark.{SparkConf, SparkContext}
 import org.openjdk.jmh.annotations._
+
+import scala.util.control.NonFatal
 
 /** Base of the connector benchmarks: one Spark session and one Cassandra keyspace per JMH trial (one fork for
   * one combination of `@Param` values).
@@ -61,13 +63,15 @@ abstract class CassandraBenchmark {
   protected def sessionConf: Map[String, String] = Map.empty
 
   /** Creates the tables and inputs of the benchmark; not measured */
-  protected def prepare(): Unit = {}
+  protected def prepare(): Unit
 
   /** Releases what [[prepare]] created; not measured */
-  protected def cleanUp(): Unit = {}
+  protected def cleanUp(): Unit = ()
 
   @Setup(Level.Trial)
-  def setUpTrial(): Unit = {
+  final def setUpTrial(): Unit = {
+    require(rows > 0, "rows must be positive")
+
     val conf = new SparkConf(true) // every -Dspark.* system property
       .setIfMissing("spark.master", "local[4]")
       .setIfMissing("spark.app.name", getClass.getSimpleName)
@@ -75,47 +79,36 @@ abstract class CassandraBenchmark {
       .setIfMissing("spark.cassandra.connection.host", "127.0.0.1")
       .setIfMissing("spark.sql.extensions", classOf[CassandraSparkExtensions].getName)
     spark = SparkSession.builder().config(conf).getOrCreate()
-    sessionConf.foreach { case (key, value) => spark.conf.set(key, value) }
-    connector = CassandraConnector(sc.getConf)
-    execute(s"CREATE KEYSPACE IF NOT EXISTS $keyspace " +
-      "WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}")
-    prepare()
+    try {
+      sessionConf.foreach { case (key, value) => spark.conf.set(key, value) }
+      connector = CassandraConnector(sc.getConf)
+      execute(s"CREATE KEYSPACE IF NOT EXISTS $keyspace " +
+        "WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}")
+      prepare()
+    } catch {
+      case NonFatal(e) =>
+        // do not leave Spark running if preparation fails in a non-forked trial
+        try tearDownTrial() catch {
+          case NonFatal(cleanupError) => e.addSuppressed(cleanupError)
+        }
+        throw e
+    }
   }
 
   @TearDown(Level.Trial)
-  def tearDownTrial(): Unit = {
-    try cleanUp() finally if (spark != null) spark.stop()
+  final def tearDownTrial(): Unit = {
+    if (spark != null) {
+      try cleanUp() finally {
+        try spark.stop() finally {
+          spark = null
+          connector = null
+        }
+      }
+    }
   }
 
   protected def execute(cql: String): Unit = connector.withSessionDo(_.execute(cql))
 
   /** Rows of a table, counted by Spark (a CQL `count(*)` over many rows can time out) */
   protected def countRows(table: String): Long = sc.cassandraTable(keyspace, table).count()
-
-  /** The main table, see [[BenchmarkData]] */
-  protected def kvTable: String = s"kv_$rows"
-
-  protected def kv: DataFrame = spark.read.cassandraFormat(kvTable, keyspace).load()
-
-  /** Writes the main table unless an earlier trial already did: every trial runs in a new JVM, and writing
-    * 500k rows each time would take longer than most benchmarks. The `loaded` table records complete
-    * loads. */
-  protected def ensureKvTable(): Unit = {
-    execute(s"CREATE TABLE IF NOT EXISTS $keyspace.loaded (name text PRIMARY KEY, rows int)")
-    val loaded = connector.withSessionDo { session =>
-      val row = session.execute(s"SELECT rows FROM $keyspace.loaded WHERE name = '$kvTable'").one()
-      Option(row).map(_.getInt(0))
-    }
-    if (!loaded.contains(rows)) {
-      execute(s"DROP TABLE IF EXISTS $keyspace.$kvTable")
-      execute(s"CREATE TABLE $keyspace.$kvTable (k int PRIMARY KEY, v text, n int)")
-      sc.parallelize(1 to rows, 8).map(BenchmarkData.kvRow)
-        .saveToCassandra(keyspace, kvTable, SomeColumns("k", "v", "n"))
-      BenchmarkData.check(s"loading $kvTable", countRows(kvTable), rows)
-      execute(s"INSERT INTO $keyspace.loaded (name, rows) VALUES ('$kvTable', $rows)")
-    }
-  }
-
-  /** A DataFrame of the given join keys, small enough for Spark to broadcast */
-  protected def keyFrame(keys: Seq[Int]): DataFrame = spark.createDataFrame(keys.map(Tuple1(_))).toDF("k")
 }

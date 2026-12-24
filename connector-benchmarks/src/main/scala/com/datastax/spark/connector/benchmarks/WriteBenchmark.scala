@@ -21,38 +21,28 @@ package com.datastax.spark.connector.benchmarks
 import com.datastax.spark.connector._
 import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.cassandra._
-import org.openjdk.jmh.annotations._
+import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.infra.BenchmarkParams
 
 /** Writes of `rows` rows to a table without clustering columns, with `saveToCassandra` and the DataFrame
-  * writer. Every iteration writes into an empty table (truncated before it, not measured), and the number of
-  * rows written is checked after it. */
-@State(Scope.Benchmark)
-class WriteBenchmark extends CassandraBenchmark {
+  * writer. Every iteration writes into an empty table, and the number of rows written is checked after it. */
+class WriteBenchmark extends CassandraWriteBenchmark {
 
   private val rddTable = "write_rdd"
   private val dfTable = "write_df"
   private var dfInput: DataFrame = _
 
-  override protected def prepare(): Unit = {
-    for (table <- Seq(rddTable, dfTable)) {
-      execute(s"CREATE TABLE IF NOT EXISTS $keyspace.$table (k int PRIMARY KEY, v text, n int)")
-    }
+  override protected def tables: Seq[String] = Seq(rddTable, dfTable)
+
+  override protected def schema: String = "k int PRIMARY KEY, v text, n int"
+
+  override protected def prepareInput(): Unit = {
     dfInput = spark.range(1, rows + 1L)
       .selectExpr("cast(id as int) as k", "concat('value-', id) as v", "cast(id % 100 as int) as n")
   }
 
-  private def tableOf(params: BenchmarkParams): String =
+  override protected def tableOf(params: BenchmarkParams): String =
     if (params.getBenchmark.endsWith(".rddWrite")) rddTable else dfTable
-
-  @Setup(Level.Iteration)
-  def truncate(params: BenchmarkParams): Unit = execute(s"TRUNCATE $keyspace.${tableOf(params)}")
-
-  @TearDown(Level.Iteration)
-  def verify(params: BenchmarkParams): Unit = {
-    val table = tableOf(params)
-    BenchmarkData.check(s"rows written to $table", countRows(table), rows)
-  }
 
   @Benchmark
   def rddWrite(): Unit =

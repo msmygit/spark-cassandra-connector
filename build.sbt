@@ -143,7 +143,7 @@ lazy val connectorIt = (project in file("connector-it"))
     connector % "compile->compile;test->test",
     testSupport % "test",
     driver,
-    // JmhBenchmarksSmokeSpec runs every benchmark once through JMH: it needs the generated benchmark classes
+    // JmhBenchmarksSmokeSpec runs every benchmark through JMH: it needs the generated benchmark classes
     connectorBenchmarks % "test->jmh"
   )
 

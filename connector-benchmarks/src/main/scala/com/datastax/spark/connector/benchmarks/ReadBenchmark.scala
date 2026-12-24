@@ -21,20 +21,20 @@ package com.datastax.spark.connector.benchmarks
 import com.datastax.spark.connector._
 import com.datastax.spark.connector.benchmarks.BenchmarkData.check
 import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.cassandra.CassandraSourceRelation.DirectJoinSettingParam
+import org.apache.spark.sql.cassandra._
 import org.apache.spark.sql.functions.{col, sum}
 import org.apache.spark.storage.StorageLevel
-import org.openjdk.jmh.annotations.{Benchmark, State, Scope}
+import org.openjdk.jmh.annotations.Benchmark
 
 /** Reads of the main table: full scans, pushdown, joins, limit, cache and shuffle of Cassandra rows.
   * Every benchmark checks its result (a row count or a checksum) and returns it. */
-@State(Scope.Benchmark)
-class ReadBenchmark extends CassandraBenchmark {
+class ReadBenchmark extends CassandraReadBenchmark {
 
   private var keys: Array[Int] = _
   private var keyDf: DataFrame = _
 
-  override protected def prepare(): Unit = {
-    ensureKvTable()
+  override protected def prepareRead(): Unit = {
     keys = BenchmarkData.lookupKeys(rows)
     keyDf = keyFrame(keys.toSeq)
   }
@@ -62,7 +62,11 @@ class ReadBenchmark extends CassandraBenchmark {
 
   /** Every 10th key joined to the table by a DataFrame direct join */
   @Benchmark
-  def dfDirectJoin(): Long = check("dfDirectJoin", keyDf.join(kv, "k").count(), keys.length.toLong)
+  def dfDirectJoin(): Long = {
+    val table = spark.read.cassandraFormat(kvTable, keyspace)
+      .option(DirectJoinSettingParam.name, "on").load()
+    check("dfDirectJoin", keyDf.join(table, "k").count(), keys.length.toLong)
+  }
 
   @Benchmark
   def rddJoinWithCassandraTable(): Long = check("rddJoinWithCassandraTable",

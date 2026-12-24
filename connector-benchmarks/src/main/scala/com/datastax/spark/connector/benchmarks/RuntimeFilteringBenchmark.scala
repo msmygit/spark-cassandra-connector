@@ -24,13 +24,12 @@ import org.apache.spark.sql.cassandra.CassandraSourceRelation.{DirectJoinSetting
   RuntimeFilteringEnabledParam}
 import org.apache.spark.sql.cassandra._
 import org.apache.spark.sql.functions.broadcast
-import org.openjdk.jmh.annotations.{Benchmark, Param, Scope, State}
+import org.openjdk.jmh.annotations.{Benchmark, Param}
 
 /** Joins on the partition key with a small broadcast side that the direct join does not cover, where runtime
   * filtering (`spark.cassandra.sql.runtimeFiltering.enabled`, off by default) lets Spark prune the Cassandra
   * scan. The `runtimeFiltering` parameter runs every join with it off and on. */
-@State(Scope.Benchmark)
-class RuntimeFilteringBenchmark extends CassandraBenchmark {
+class RuntimeFilteringBenchmark extends CassandraReadBenchmark {
 
   @Param(Array("false", "true"))
   var runtimeFiltering: String = _
@@ -45,8 +44,7 @@ class RuntimeFilteringBenchmark extends CassandraBenchmark {
   override protected def sessionConf: Map[String, String] =
     Map(RuntimeFilteringEnabledParam.name -> runtimeFiltering)
 
-  override protected def prepare(): Unit = {
-    ensureKvTable()
+  override protected def prepareRead(): Unit = {
     val keys = BenchmarkData.lookupKeys(rows).take(keyCount)
     joinKeys = keyFrame(keys.toSeq)
     expected = keys.length.toLong
@@ -54,7 +52,8 @@ class RuntimeFilteringBenchmark extends CassandraBenchmark {
 
   /** `k IN (SELECT k FROM keys)`: a semi join, never a direct join */
   @Benchmark
-  def semiJoin(): Long = check("semiJoin", kv.join(joinKeys, Seq("k"), "left_semi").count(), expected)
+  def semiJoin(): Long =
+    check("semiJoin", kv.join(broadcast(joinKeys), Seq("k"), "left_semi").count(), expected)
 
   /** An inner join with the direct join turned off */
   @Benchmark
