@@ -310,10 +310,11 @@ each task, so each partition's rows arrive together and go out in full batches:
  - `off` writes the rows in the order Spark produces them, as before.
 
 It pays off for tables with clustering columns written from unsorted data with many partition keys per task (in
-the connector benchmark, 500k rows in random order into 25k partitions: about 30% faster). It slows writes down
-when the data is already grouped by partition key (the shuffle is wasted) and when many rows go to few partition
-keys (each task then writes to only a few partitions, and concurrent writes to one partition contend in
-Cassandra): about 2x slower in the benchmark. `on` also clusters writes to tables without clustering columns,
+the connector's `WideWriteBenchmark`, see `connector-benchmarks/README.md`, 500k rows in random order into 25k
+partitions: about 35% faster). It slows writes down when the data is already grouped by partition key (the
+shuffle is wasted: about 2.5x slower) and when many rows go to few partition keys (each task then writes to only
+a few partitions, and concurrent writes to one partition contend in Cassandra): about 2x slower in the
+benchmark. `on` also clusters writes to tables without clustering columns,
 where it only adds cost (about 10% in the benchmark), so prefer `auto`. Set it per write with
 `.option("spark.cassandra.sql.writeClustering", "auto")`.
 
